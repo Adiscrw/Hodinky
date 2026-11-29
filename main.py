@@ -198,78 +198,145 @@ class HealthScreen(Screen):
         self.reg_task(self.measure_health(), on_change=True)
 
     async def measure_health(self):
-        sensor = MAX30102(i2c=i2c)
-        
-        # Kontrola, zda je senzor připojen
-        if not sensor.check_part_id():
-            self.lbl_status.value("Chyba senzoru!")
-            return
-
-        # Nastavení senzoru (střední jas LED, 100 vzorků za sekundu)
-        sensor.setup_sensor()
-        sensor.set_sample_rate(100)
-        sensor.set_fifo_average(4)
-        sensor.set_active_leds_amplitude(MAX30105_PULSE_AMP_MEDIUM)
-
-        ir_avg = 0
-        last_beat = time.ticks_ms()
-        beats = []
-
+        sensor = None
         try:
+            sensor = MAX30102(i2c=i2c)
+            if not sensor.check_part_id():
+                self.lbl_status.value("Chyba senzoru!")
+                return
+
+            # Hardwarové převzorkování (400 Hz / 8 = 50 čistých vzorků za sekundu)
+            sensor.setup_sensor()
+            sensor.set_sample_rate(400)
+            sensor.set_fifo_average(8)
+            sensor.set_active_leds_amplitude(MAX30105_PULSE_AMP_MEDIUM)
+
+            # Proměnné pásmového filtru
+            ir_dc = 0.0
+            red_dc = 0.0
+            ir_filt = 0.0
+            red_filt = 0.0
+            prev_ir = 0.0
+
+            # Proměnné pro detekci vrcholu a výpočet AC amplitudy
+            ir_min = 0.0
+            ir_max = 0.0
+            red_min = 0.0
+            red_max = 0.0
+            peak_env = 300.0
+            rising = False
+            last_beat = time.ticks_ms()
+
+            beats = []
+            spo2_buf = []
+
             while True:
-                sensor.check()  # Načte nová data z FIFO paměti senzoru
-                
+                sensor.check()
+
                 while sensor.available():
                     red = sensor.pop_red_from_storage()
                     ir = sensor.pop_ir_from_storage()
-                    
 
-                    # 1. Detekce přiloženého prstu (IR hodnota vyskočí nad 50 000)
                     if ir < 50000:
                         self.lbl_status.value("Prilozte prst...")
                         self.lbl_bpm.value("Tep: -- BPM")
                         self.lbl_spo2.value("SpO2: -- %")
+                        ir_min = 0.0
+                        ir_max = 0.0
+                        red_min = 0.0
+                        red_max = 0.0
+                        prev_ir = 0.0
+                        ir_dc = 0.0
+                        red_dc = 0.0
+                        ir_filt = 0.0
+                        red_filt = 0.0
+                        peak_env = 300.0
+                        rising = False
                         beats.clear()
-                    else:
-                        self.lbl_status.value("Merim...")
-                        
-                        # 2. Jednoduchý filtr a detekce úderu srdce
-                        if ir_avg == 0:
-                            ir_avg = ir
+                        spo2_buf.clear()
+                        continue
 
-                        #print(ir-ir_avg)
-                        
-                        # Zjištění lokálního vrcholu pulzní vlny
-                        diff = ir - ir_avg
-                        ir_avg = ir_avg * 0.95 + ir * 0.05  # Klouzavý průměr (DC složka)
+                    self.lbl_status.value("Merim...")
 
+                    # Inicializace DC složky při prvním dotyku prstu
+                    if ir_dc == 0.0:
+                        ir_dc = float(ir)
+                        red_dc = float(red)
+                        continue
+
+                    # 1. Horní propust (odstranění DC složky a pohybu prstu)
+                    ir_dc = 0.95 * ir_dc + 0.05 * ir
+                    red_dc = 0.95 * red_dc + 0.05 * red
+                    ir_ac = ir - ir_dc
+                    red_ac = red - red_dc
+
+                    # 2. Dolní propust (odstranění vysokofrekvenčního digitálního šumu)
+                    ir_filt = 0.65 * ir_filt + 0.35 * ir_ac
+                    red_filt = 0.65 * red_filt + 0.35 * red_ac
+
+                    # Sledování minima a maxima vlny v aktuálním tepovém cyklu
+                    if ir_filt < ir_min:
+                        ir_min = ir_filt
+                    if ir_filt > ir_max:
+                        ir_max = ir_filt
+                    if red_filt < red_min:
+                        red_min = red_filt
+                    if red_filt > red_max:
+                        red_max = red_filt
+
+                    # 3. Adaptivní práh a detekce vrcholu pulzní vlny
+                    threshold = max(120.0, peak_env * 0.45)
+
+                    if ir_filt > threshold and ir_filt > prev_ir:
+                        rising = True
+                    elif rising and ir_filt < prev_ir:
+                        # Právě jsme přešli přes lokální maximum (vrchol tepu)
+                        rising = False
                         now = time.ticks_ms()
                         delta = time.ticks_diff(now, last_beat)
 
-                        # Pokud signál prudce stoupne a od posledního tepu uběhlo min. 300 ms (max 200 BPM)
-                        if diff > 400 and delta > 300:
+                        if 315 < delta < 1500:  # Rozsah 40 až 190 BPM
                             last_beat = now
-                            bpm = 60000 / delta
-                            if 40 < bpm < 190:
-                                beats.append(bpm)
-                                if len(beats) > 5:
-                                    beats.pop(0)
-                                avg_bpm = int(sum(beats) / len(beats))
-                                self.lbl_bpm.value(f"Tep: {avg_bpm} BPM")
+                            bpm = 60000.0 / delta
+                            beats.append(bpm)
+                            if len(beats) > 7:
+                                beats.pop(0)
 
-                                # 3. Orientační výpočet SpO2 z poměru RED a IR
-                                ratio = (red / ir)
-                                spo2 = int(max(85, min(100, 110 - 15 * ratio)))
-                                self.lbl_spo2.value(f"SpO2: {spo2} %")
+                            # Medián z posledních měření (odolný proti ojedinělému šumu)
+                            sorted_beats = sorted(beats)
+                            med_bpm = int(sorted_beats[len(sorted_beats) // 2])
+                            self.lbl_bpm.value(f"Tep: {med_bpm} BPM")
 
-                # Uvolnění procesoru pro vykreslování GUI a čtení tlačítek (20 ms = 50 Hz)
+                            # 4. Výpočet SpO2 z AC/DC poměru
+                            ac_ir_span = ir_max - ir_min
+                            ac_red_span = red_max - red_min
+                            if ac_ir_span > 50 and ir_dc > 0 and red_dc > 0:
+                                peak_env = 0.8 * peak_env + 0.2 * (ac_ir_span * 0.5)
+                                r = (ac_red_span / red_dc) / (ac_ir_span / ir_dc)
+                                spo2 = max(85.0, min(100.0, 104.0 - 17.0 * r))
+                                spo2_buf.append(spo2)
+                                if len(spo2_buf) > 5:
+                                    spo2_buf.pop(0)
+                                avg_spo2 = int(sum(spo2_buf) / len(spo2_buf))
+                                self.lbl_spo2.value(f"SpO2: {avg_spo2} %")
+
+                        # Reset minim a maxim pro další tep
+                        ir_min = ir_filt
+                        ir_max = ir_filt
+                        red_min = red_filt
+                        red_max = red_filt
+
+                    prev_ir = ir_filt
+
                 await asyncio.sleep_ms(20)
+        except OSError:
+            self.lbl_status.value("Senzor odpojen!")
         finally:
-            # Při opuštění obrazovky uspí senzor a zhasne červenou LED
-            sensor.shutdown()
-
-<<<<<<< HEAD
-            #jsfjsdkljsl;kfjsl
+            if sensor is not None:
+                try:
+                    sensor.shutdown()
+                except OSError:
+                    pass
 
 #===================================================================================
 #           Obrazovka pro listovani obrazovkami
@@ -326,11 +393,9 @@ def toggle_screen_selector():
     else:
         return_cls = type(current) if current is not None else AnalogWatchScreen
         Screen.change(ScreenSelectScreen, mode=Screen.REPLACE, kwargs={"return_cls": return_cls})
-=======
             #jsfjsdkljsl;kfjsljeoifjeiofohfoehfue
             
             
->>>>>>> 5cda41c0aea69b127539f8bb745445b0e9cd4e4c
 
 
 def toggle_settings():
