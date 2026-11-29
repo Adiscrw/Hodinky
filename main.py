@@ -17,51 +17,45 @@ import gui.fonts.arial10 as arial10
 
 from max30102 import MAX30102, MAX30105_PULSE_AMP_MEDIUM
 
+import settings
+from settings import SETTINGS, SettingsScreen, c, make_writer
 
-# class BaseScreen(Screen):
 
-#     def __init__(self):
-#         super().__init__()
-#         wri = CWriter(ssd, freesans20, GREEN, BLACK, verbose=False)
-#         Label(wri, 95, 55, 'Hello world!')
-#         #Button je active widget (Screen potrebuje aspon jeden) - ukonci aplikaci
-#         Button(wri, 140, 85, text='Konec', callback=lambda b: Screen.change(AnalogWatchScreen))
-#         # Button(wri, 140, 125, width=70, text="Dalsi ->", fgcolor=BLUE,
-#         #         callback=lambda _: Screen.change(AnalogWatchScreen, mode=Screen.REPLACE))
-#         # Button(wri, 140, 45, width=70, text="<- Zpet", fgcolor=YELLOW,
-#         #         callback=lambda _: Screen.change(HeartScreen, mode=Screen.REPLACE))
+
+
 
 #===================================================================================
 #           OBRAZOVKY HODINEK, HLAVNI SMYCKA
 #===================================================================================
 
-class AnalogWatchScreen(Screen):
+class WatchScreen(Screen):
     def __init__(self):
         super().__init__()
-        wri = CWriter(ssd, arial10, WHITE, BLACK, verbose=False)
-        print("hodiny")
 
+        #wri = CWriter(ssd, arial10, WHITE, BLACK, verbose=False)
+        wri_big = make_writer(freesans20)
+        wri_btn = make_writer(arial10, CYAN)
+        if SETTINGS["analog"]:
         # Kruhový ciferník vycentrovaný na displeji 240x240 px (průměr 200 px)
-        self.dial = Dial(wri, 20, 20, height=200, ticks=12, bdcolor=WHITE, pip=RED)
-        
-        # Vytvoření hodinové, minutové a vteřinové ručičky[cite: 4]
-        self.ptr_hrs = Pointer(self.dial)
-        self.ptr_mins = Pointer(self.dial)
-        self.ptr_secs = Pointer(self.dial)
-        # Skryté zavírací tlačítko pro stisk fyzického SEL[cite: 5]
-        Button(wri, 140, 85, text='Konec', callback=lambda _: Screen.change(StopwatchScreen))
-        
-        #Button(wri, 140, 125, width=70, text="Dalsi ->", fgcolor=BLUE,
-        #         callback=lambda _: Screen.change(HeartScreen, mode=Screen.REPLACE))
-        # Button(wri, 140, 45, width=70, text="<- Zpet", fgcolor=YELLOW,
-        #         callback=lambda _: Screen.change(BaseScreen, mode=Screen.REPLACE))
-
-        self.reg_task(self.update_hands(),on_change=False)
-        
-
-    async def update_hands(self):
-        while True:
+            self.dial = Dial(wri_big, 20, 20, height=200, ticks=12, bdcolor=WHITE, pip=RED)
             
+            # Vytvoření hodinové, minutové a vteřinové ručičky[cite: 4]
+            self.ptr_hrs = Pointer(self.dial)
+            self.ptr_mins = Pointer(self.dial)
+            self.ptr_secs = Pointer(self.dial)
+            Button(wri_btn, 140, 85, text='Konec', callback=lambda _: Screen.change(StopwatchScreen))
+            self.reg_task(self.update_analog(),on_change=False)
+        else:
+            w = wri_big.stringlen("00:00:00")
+            self.lbl_time = Label(wri_big, 70, (240 - w) // 2, w, justify=Label.CENTRE)
+            Button(wri_btn, 140, 85, text='Konec', callback=lambda _: Screen.change(StopwatchScreen))
+            self.reg_task(self.update_clock(),on_change=False)
+
+        #self.reg_task(self.update_clock(),on_change=False)
+
+              
+    async def update_analog(self):
+        while True:
             t = time.localtime()
             hrs = t[3] % 12
             mins = t[4]
@@ -76,15 +70,23 @@ class AnalogWatchScreen(Screen):
             self.ptr_hrs.value(cmath.rect(0.55, angle_h), WHITE)
             self.ptr_mins.value(cmath.rect(0.80, angle_m), YELLOW)
             self.ptr_secs.value(cmath.rect(0.90, angle_s), RED)
-
             await asyncio.sleep(1)
+
+    async def update_clock(self):
+        while True:
+            t = time.localtime()
+            self.lbl_time.value("{:02d}:{:02d}:{:02d}".format(t[3], t[4], t[5]))
+            await asyncio.sleep(1)
+
+settings.DEFAULT_SCREEN = WatchScreen            
 
 class StopwatchScreen(Screen):
     def __init__(self):
         super().__init__()
-        wri_big = CWriter(ssd, freesans20, WHITE, BLACK, verbose=False)
-        wri_lbl = CWriter(ssd, arial10, CYAN, BLACK, verbose=False)
-        wri_btn = CWriter(ssd, arial10, WHITE, BLACK, verbose=False)
+        wri_big = make_writer(freesans20)
+        wri_lbl = make_writer(freesans20)
+        #wri_btn = CWriter(ssd, arial10, WHITE, BLACK, verbose=False)
+        wri_btn = make_writer(arial10)
 
         # Stavové proměnné stopek
         self.running = False
@@ -171,9 +173,13 @@ class StopwatchScreen(Screen):
 class HealthScreen(Screen):
     def __init__(self):
         super().__init__()
-        wri_big = CWriter(ssd, freesans20, WHITE, BLACK, verbose=False)
-        wri_lbl = CWriter(ssd, arial10, GREEN, BLACK, verbose=False)
-        wri_btn = CWriter(ssd, arial10, WHITE, BLACK, verbose=False)
+        # wri_big = CWriter(ssd, freesans20, WHITE, BLACK, verbose=False)
+        # wri_lbl = CWriter(ssd, arial10, GREEN, BLACK, verbose=False)
+        # wri_btn = CWriter(ssd, arial10, WHITE, BLACK, verbose=False)
+
+        wri_big = make_writer(freesans20)
+        wri_lbl = make_writer(freesans20)
+        wri_btn = make_writer(arial10)
 
         # Nadpis obrazovky
         Label(wri_lbl, 25, 75, "ZDRAVI & TEP")
@@ -190,7 +196,7 @@ class HealthScreen(Screen):
 
         # Navigační tlačítka (stejná logika jako u hodin)
         Button(wri_btn, 160, 125, width=70, text="Dalsi ->", fgcolor=BLUE,
-               callback=lambda _: Screen.change(AnalogWatchScreen, mode=Screen.REPLACE))
+               callback=lambda _: Screen.change(WatchScreen, mode=Screen.REPLACE))
         Button(wri_btn, 160, 45, width=70, text="<- Zpet", fgcolor=YELLOW,
                callback=lambda _: Screen.change(StopwatchScreen, mode=Screen.REPLACE))
 
@@ -343,18 +349,20 @@ class HealthScreen(Screen):
 #===================================================================================
 
 class ScreenSelectScreen(Screen):
-    def __init__(self, return_cls=AnalogWatchScreen):
+    def __init__(self, return_cls=WatchScreen):
         super().__init__()
         self.return_cls = return_cls
-        wri_lbl = CWriter(ssd, arial10, YELLOW, BLACK, verbose=False)
-        wri_btn = CWriter(ssd, freesans20, WHITE, BLACK, verbose=False)
+        # wri_lbl = CWriter(ssd, arial10, YELLOW, BLACK, verbose=False)
+        # wri_btn = CWriter(ssd, freesans20, WHITE, BLACK, verbose=False)
+        wri_lbl = make_writer(arial10)
+        wri_btn = make_writer(freesans20)
 
         Label(wri_lbl, 25, 62, "VYBER OBRAZOVKY")
 
         # Otáčením enkodéru se posouvá fokus mezi těmito položkami,
         # stiskem Tlačítka 1 (SEL) se zvolená obrazovka okamžitě otevře.
         Button(wri_btn, 60, 55, width=130, height=32, text="Hodiny", fgcolor=CYAN,
-               callback=lambda _: Screen.change(AnalogWatchScreen, mode=Screen.REPLACE))
+               callback=lambda _: Screen.change(WatchScreen, mode=Screen.REPLACE))
         Button(wri_btn, 102, 55, width=130, height=32, text="Stopky", fgcolor=YELLOW,
                callback=lambda _: Screen.change(StopwatchScreen, mode=Screen.REPLACE))
         Button(wri_btn, 144, 55, width=130, height=32, text="Zdravi", fgcolor=GREEN,
@@ -363,24 +371,24 @@ class ScreenSelectScreen(Screen):
 #===================================================================================
 #           Settings obrazovka, nastavuju hodinky  
 # ==================================================================================          
-class SettingsScreen(Screen):
-    def __init__(self):
-        super().__init__()
-        wri_lbl = CWriter(ssd, arial10, CYAN, BLACK, verbose=False)
-        wri_val = CWriter(ssd, arial10, WHITE, BLACK, verbose=False)
+# class SettingsScreen(Screen):
+#     def __init__(self):
+#         super().__init__()
+#         wri_lbl = CWriter(ssd, arial10, CYAN, BLACK, verbose=False)
+#         wri_val = CWriter(ssd, arial10, WHITE, BLACK, verbose=False)
 
-        Label(wri_lbl, 25, 85, "NASTAVENI")
+#         Label(wri_lbl, 25, 85, "NASTAVENI")
 
-        Label(wri_val, 60, 40, "Jas:")
-        Slider(wri_val, 55, 85, width=100, height=20, value=0.8,
-               callback=lambda s: print("Jas:", int(s.value() * 100), "%"))
+#         Label(wri_val, 60, 40, "Jas:")
+#         Slider(wri_val, 55, 85, width=100, height=20, value=0.8,
+#                callback=lambda s: print("Jas:", int(s.value() * 100), "%"))
 
-        Label(wri_val, 100, 40, "Vibrace:")
-        Checkbox(wri_val, 98, 110, value=True,
-                 callback=lambda cb: print("Vibrace:", cb.value()))
+#         Label(wri_val, 100, 40, "Vibrace:")
+#         Checkbox(wri_val, 98, 110, value=True,
+#                  callback=lambda cb: print("Vibrace:", cb.value()))
 
-        Button(wri_val, 145, 80, width=80, text="Hotovo", fgcolor=GREEN,
-               callback=lambda _: Screen.change(AnalogWatchScreen, mode=Screen.REPLACE))
+#         Button(wri_val, 145, 80, width=80, text="Hotovo", fgcolor=GREEN,
+#                callback=lambda _: Screen.change(WatchScreen, mode=Screen.REPLACE))
 
 #=============================================================================
 #           Globalni obsluha tlacitek
@@ -391,18 +399,22 @@ def toggle_screen_selector():
     if isinstance(current, ScreenSelectScreen):
         Screen.change(current.return_cls, mode=Screen.REPLACE)
     else:
-        return_cls = type(current) if current is not None else AnalogWatchScreen
+        return_cls = type(current) if current is not None else WatchScreen
         Screen.change(ScreenSelectScreen, mode=Screen.REPLACE, kwargs={"return_cls": return_cls})
-            #jsfjsdkljsl;kfjsljeoifjeiofohfoehfue
-            
-            
 
 
 def toggle_settings():
-    if isinstance(Screen.current_screen, SettingsScreen):
-        Screen.change(AnalogWatchScreen, mode=Screen.REPLACE)
+    current = Screen.current_screen
+    if isinstance(current, SettingsScreen):
+        current.close_settings()
     else:
-        Screen.change(SettingsScreen, mode=Screen.REPLACE)
+        if isinstance(current, ScreenSelectScreen):
+            ret = current.return_cls
+        else:
+            ret = type(current) if current is not None else WatchScreen
+        if ret is SettingsScreen:
+            ret = WatchScreen
+        Screen.change(SettingsScreen, mode=Screen.REPLACE, kwargs={"return_cls": ret})
 
 
 async def handle_switch_press():
@@ -422,7 +434,7 @@ pb_switch = Pushbutton(btn_switch)
 pb_switch.press_func(on_switch_trigger)  # type: ignore
 
 # Spuštění hodinek
-Screen.change(AnalogWatchScreen)
+Screen.change(WatchScreen)
 
 
 
