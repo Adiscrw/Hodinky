@@ -13,7 +13,7 @@ pdc = Pin(4, Pin.OUT, value=0)    # D3
 prst = Pin(21, Pin.OUT, value=1)  # pomocny pin - RST na desce neni vyveden (GPIO21 = LED na XIAO)
 pbl = Pin(43, Pin.OUT, value=1)   # D6 - podsvit, 1 = zapnuto
 
-spi = SPI(1, baudrate=30_000_000, sck=Pin(7), mosi=Pin(9), miso=Pin(8))
+spi = SPI(1, baudrate=30_000_000, sck=Pin(7), mosi=Pin(9))  #miso=Pin(8)
 
 i2c = I2C(0, scl=Pin(6), sda=Pin(5), freq=400_000) #GPIO5 = D4, GPIO6 = D5
 
