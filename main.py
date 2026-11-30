@@ -1,8 +1,8 @@
 # hello.py - micro-gui "Hello world" upraveny pro kulaty displej 240x240
 # (rohy displeje jsou oriznute kruhem, proto je obsah umisten ke stredu)
 from hardware_setup import ssd  # Vytvori displej - musi byt prvni import
-from hardware_setup import i2c
-from hardware_setup import btn_switch,btn_sel
+from hardware_setup import i2c,btn_switch,btn_sel
+from bmi160 import BMI160
 from gui.core.ugui import Screen
 from gui.core.writer import CWriter
 from gui.core.colors import *
@@ -18,11 +18,21 @@ import gui.fonts.arial10 as arial10
 from max30102 import MAX30102, MAX30105_PULSE_AMP_MEDIUM
 
 import settings
-from settings import SETTINGS, SettingsScreen, c, make_writer
+from settings import SETTINGS,SettingsScreen, MySettings, c, make_writer
 
+#==================================================================================
+#           GLOBALNI STAVY ODINEK
+#==================================================================================
 
-
-
+WATCH_STATE = {
+    "steps": 0,
+    "step_goal": 10000,
+    "bmi_ok": False,
+}
+bmi = BMI160(i2c=i2c)
+if bmi.check_id():
+    bmi.setup_pedometer()
+    WATCH_STATE["bmi_ok"] = True
 
 #===================================================================================
 #           OBRAZOVKY HODINEK, HLAVNI SMYCKA
@@ -196,9 +206,7 @@ class HealthScreen(Screen):
 
         # Navigační tlačítka (stejná logika jako u hodin)
         Button(wri_btn, 160, 125, width=70, text="Dalsi ->", fgcolor=BLUE,
-               callback=lambda _: Screen.change(WatchScreen, mode=Screen.REPLACE))
-        Button(wri_btn, 160, 45, width=70, text="<- Zpet", fgcolor=YELLOW,
-               callback=lambda _: Screen.change(StopwatchScreen, mode=Screen.REPLACE))
+               callback=lambda _: Screen.change(StepsScreen, mode=Screen.REPLACE))
 
         # Spuštění měření na pozadí (on_change=True úlohu ukončí při odchodu z obrazovky)
         self.reg_task(self.measure_health(), on_change=True)
@@ -276,6 +284,54 @@ class HealthScreen(Screen):
 
             #jsfjsdkljsl;kfjsl
 
+class StepsScreen(Screen):
+    def __init__(self):
+        super().__init__()
+        wri_title = make_writer(arial10, CYAN)
+        wri_big = make_writer(freesans20, GREEN)
+        wri_sub = make_writer(arial10, YELLOW)
+        wri_btn = make_writer(arial10)
+
+        # Nadpis obrazovky
+        Label(wri_title, 28, 92, "KROKY")
+
+        # Hlavní číslo počtu kroků (vycentrované)
+        self.lbl_steps = Label(wri_big, 65, 35, 170, justify=Label.CENTRE)
+
+        # Orientační vzdálenost v km (cca 0.75 m na krok) a cíl
+        self.lbl_info = Label(wri_sub, 102, 30, 180, justify=Label.CENTRE)
+
+        # Tlačítka pro ovládání enkodérem a tlačítkem SELECT
+        Button(wri_btn, 145, 45, width=68, text="Reset", fgcolor=c(RED),
+               callback=self.on_reset_steps)
+        Button(wri_btn, 145, 127, width=68, text="Hodiny", fgcolor=c(CYAN),
+               callback=lambda _: Screen.change(WatchScreen, mode=Screen.REPLACE))
+
+        # Aktualizace zobrazení na obrazovce (zastaví se při odchodu z obrazovky)
+        self.reg_task(self.update_ui(), on_change=True)
+
+    def on_reset_steps(self, _):
+        if WATCH_STATE["bmi_ok"]:
+            bmi.reset_steps()
+        WATCH_STATE["steps"] = 0
+        self.refresh_values()
+
+    def refresh_values(self):
+        if not WATCH_STATE["bmi_ok"]:
+            self.lbl_steps.value("Chyba BMI160")
+            self.lbl_info.value("Zkontrolujte I2C")
+            return
+
+        steps = WATCH_STATE["steps"]
+        dist_km = (steps * 0.75) / 1000
+        self.lbl_steps.value(f"{steps}")
+        self.lbl_info.value(f"{dist_km:.2f} km / cil {WATCH_STATE['step_goal']}")
+
+    async def update_ui(self):
+        while True:
+            self.refresh_values()
+            await asyncio.sleep(1)
+
 #===================================================================================
 #           Obrazovka pro listovani obrazovkami
 #===================================================================================
@@ -286,19 +342,21 @@ class ScreenSelectScreen(Screen):
         self.return_cls = return_cls
         # wri_lbl = CWriter(ssd, arial10, YELLOW, BLACK, verbose=False)
         # wri_btn = CWriter(ssd, freesans20, WHITE, BLACK, verbose=False)
-        wri_lbl = make_writer(arial10)
-        wri_btn = make_writer(freesans20)
+        wri_lbl = make_writer(freesans20)
+        wri_btn = make_writer(arial10)
 
         Label(wri_lbl, 25, 62, "VYBER OBRAZOVKY")
 
         # Otáčením enkodéru se posouvá fokus mezi těmito položkami,
         # stiskem Tlačítka 1 (SEL) se zvolená obrazovka okamžitě otevře.
-        Button(wri_btn, 60, 55, width=130, height=32, text="Hodiny", fgcolor=CYAN,
+        Button(wri_btn, 60, 45, width=100, height=20, text="Hodiny", fgcolor=CYAN,
                callback=lambda _: Screen.change(WatchScreen, mode=Screen.REPLACE))
-        Button(wri_btn, 102, 55, width=130, height=32, text="Stopky", fgcolor=YELLOW,
+        Button(wri_btn, 90, 45, width=100, height=20, text="Stopky", fgcolor=YELLOW,
                callback=lambda _: Screen.change(StopwatchScreen, mode=Screen.REPLACE))
-        Button(wri_btn, 144, 55, width=130, height=32, text="Zdravi", fgcolor=GREEN,
+        Button(wri_btn, 120, 45, width=100, height=20, text="Zdravi", fgcolor=GREEN,
                callback=lambda _: Screen.change(HealthScreen, mode=Screen.REPLACE))
+        Button(wri_btn,150,45,width = 100,height = 20,text="Kroky",
+               callback=lambda _:Screen.change(StepsScreen,mode=Screen.REPLACE))
 
 #===================================================================================
 #           Settings obrazovka, nastavuju hodinky  
