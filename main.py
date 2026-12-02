@@ -347,7 +347,7 @@ class HealthScreen(Screen):
                                             spo2_buf.pop(0)
 
                                     # Vypisujeme až po uplynutí 4 sekund od přiložení prstu
-                                    if elapsed >= 4000:
+                                    if elapsed >= 12000:
                                         sorted_beats = sorted(beats)
                                         med_bpm = int(sorted_beats[len(sorted_beats) // 2])
                                         self.lbl_bpm.value(f"Tep: {med_bpm} BPM")
