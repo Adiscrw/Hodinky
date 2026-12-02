@@ -210,7 +210,6 @@ class HealthScreen(Screen):
             sensor.setup_sensor()
             sensor.set_sample_rate(400)
             sensor.set_fifo_average(8)
-            # Vyšší proud LED (0x3F ~ 12,6 mA) pro silnější signál i přes krycí sklíčko
             sensor.set_active_leds_amplitude(0x3F)
 
             # Proměnné pásmového filtru
@@ -220,12 +219,13 @@ class HealthScreen(Screen):
             red_filt = 0.0
             prev_ir = 0.0
 
-            # Proměnné pro detekci vrcholu a výpočet AC amplitudy
+            # Proměnné pro ustálení, detekci vrcholu a výpočet AC amplitudy
+            settle_samples = 0
             ir_min = 0.0
             ir_max = 0.0
             red_min = 0.0
             red_max = 0.0
-            peak_env = 60.0
+            peak_env = 50.0
             rising = False
             last_beat = 0
             last_status = "Prilozte prst..."
@@ -246,6 +246,7 @@ class HealthScreen(Screen):
                             self.lbl_status.value(last_status)
                             self.lbl_bpm.value("Tep: -- BPM")
                             self.lbl_spo2.value("SpO2: -- %")
+                        settle_samples = 0
                         ir_min = 0.0
                         ir_max = 0.0
                         red_min = 0.0
@@ -255,7 +256,7 @@ class HealthScreen(Screen):
                         red_dc = 0.0
                         ir_filt = 0.0
                         red_filt = 0.0
-                        peak_env = 60.0
+                        peak_env = 50.0
                         rising = False
                         last_beat = 0
                         beats.clear()
@@ -266,19 +267,28 @@ class HealthScreen(Screen):
                         last_status = "Merim..."
                         self.lbl_status.value(last_status)
 
-                    # Inicializace DC složky při prvním dotyku prstu
-                    if ir_dc == 0.0:
-                        ir_dc = float(ir)
-                        red_dc = float(red)
+                    # Fáze 1: Ustálení po dotyku prstu (prvních 40 vzorků = 0,8 s)
+                    # Rychle srovná DC složku, aby skok z přiložení prstu nevytvořil falešný tep
+                    if settle_samples < 40:
+                        if settle_samples == 0:
+                            ir_dc = float(ir)
+                            red_dc = float(red)
+                        else:
+                            ir_dc = 0.80 * ir_dc + 0.20 * ir
+                            red_dc = 0.80 * red_dc + 0.20 * red
+                        ir_filt = 0.65 * ir_filt + 0.35 * (ir - ir_dc)
+                        red_filt = 0.65 * red_filt + 0.35 * (red - red_dc)
+                        prev_ir = ir_filt
+                        settle_samples += 1
                         continue
 
-                    # 1. Horní propust (odstranění DC složky a pohybu prstu)
+                    # Fáze 2: Horní propust (odstranění DC složky a pomalého pohybu)
                     ir_dc = 0.95 * ir_dc + 0.05 * ir
                     red_dc = 0.95 * red_dc + 0.05 * red
                     ir_ac = ir - ir_dc
                     red_ac = red - red_dc
 
-                    # 2. Dolní propust (odstranění vysokofrekvenčního digitálního šumu)
+                    # Dolní propust (odstranění vysokofrekvenčního šumu)
                     ir_filt = 0.65 * ir_filt + 0.35 * ir_ac
                     red_filt = 0.65 * red_filt + 0.35 * red_ac
 
@@ -292,47 +302,46 @@ class HealthScreen(Screen):
                     if red_filt > red_max:
                         red_max = red_filt
 
-                    # 3. Adaptivní práh přizpůsobený skutečné síle signálu
-                    threshold = max(25.0, peak_env * 0.45)
+                    # Postupný pokles obálky zabrání zamrznutí prahu při slabším pulzu
+                    peak_env = max(40.0, peak_env * 0.996)
+                    threshold = max(22.0, peak_env * 0.45)
 
                     if ir_filt > threshold and ir_filt > prev_ir:
                         rising = True
                     elif rising and ir_filt < prev_ir:
-                        # Přechod přes lokální maximum (vrchol pulzní vlny)
                         rising = False
                         now = time.ticks_ms()
 
                         ac_ir_span = ir_max - ir_min
                         ac_red_span = red_max - red_min
-                        if ac_ir_span > 20:
+
+                        # Ignoruje pohybové rázy (> 2500) i mikrošum (<= 20)
+                        if 20 < ac_ir_span < 2500:
                             peak_env = 0.75 * peak_env + 0.25 * (ac_ir_span * 0.5)
 
-                        # První tep po přiložení prstu nebo po delší pauze jen nastaví referenční čas
-                        if last_beat == 0 or time.ticks_diff(now, last_beat) >= 1500:
-                            last_beat = now
-                        else:
-                            delta = time.ticks_diff(now, last_beat)
-                            if delta > 315:  # Max ~190 BPM (ignoruje rychlé zákmity)
+                            if last_beat == 0 or time.ticks_diff(now, last_beat) >= 1600:
                                 last_beat = now
-                                bpm = 60000.0 / delta
-                                beats.append(bpm)
-                                if len(beats) > 7:
-                                    beats.pop(0)
+                            else:
+                                delta = time.ticks_diff(now, last_beat)
+                                if delta > 330:  # Max ~180 BPM
+                                    last_beat = now
+                                    bpm = 60000.0 / delta
+                                    beats.append(bpm)
+                                    if len(beats) > 7:
+                                        beats.pop(0)
 
-                                # Medián z posledních měření
-                                sorted_beats = sorted(beats)
-                                med_bpm = int(sorted_beats[len(sorted_beats) // 2])
-                                self.lbl_bpm.value(f"Tep: {med_bpm} BPM")
+                                    sorted_beats = sorted(beats)
+                                    med_bpm = int(sorted_beats[len(sorted_beats) // 2])
+                                    self.lbl_bpm.value(f"Tep: {med_bpm} BPM")
 
-                                # 4. Výpočet SpO2 z AC/DC poměru
-                                if ac_ir_span > 20 and ir_dc > 0 and red_dc > 0:
-                                    r = (ac_red_span / red_dc) / (ac_ir_span / ir_dc)
-                                    spo2 = max(85.0, min(100.0, 104.0 - 17.0 * r))
-                                    spo2_buf.append(spo2)
-                                    if len(spo2_buf) > 5:
-                                        spo2_buf.pop(0)
-                                    avg_spo2 = int(sum(spo2_buf) / len(spo2_buf))
-                                    self.lbl_spo2.value(f"SpO2: {avg_spo2} %")
+                                    if ac_red_span > 10 and ir_dc > 0 and red_dc > 0:
+                                        r = (ac_red_span / red_dc) / (ac_ir_span / ir_dc)
+                                        spo2 = max(85.0, min(100.0, 104.0 - 17.0 * r))
+                                        spo2_buf.append(spo2)
+                                        if len(spo2_buf) > 5:
+                                            spo2_buf.pop(0)
+                                        avg_spo2 = int(sum(spo2_buf) / len(spo2_buf))
+                                        self.lbl_spo2.value(f"SpO2: {avg_spo2} %")
 
                         # Reset minim a maxim pro další tep
                         ir_min = ir_filt
