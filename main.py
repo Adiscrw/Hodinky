@@ -228,6 +228,8 @@ class HealthScreen(Screen):
             peak_env = 50.0
             rising = False
             last_beat = 0
+            touch_start = 0
+            values_shown = False
             last_status = "Prilozte prst..."
 
             beats = []
@@ -239,6 +241,7 @@ class HealthScreen(Screen):
                 while sensor.available():
                     red = sensor.pop_red_from_storage()
                     ir = sensor.pop_ir_from_storage()
+                    now = time.ticks_ms()
 
                     if ir < 50000:
                         if last_status != "Prilozte prst...":
@@ -259,9 +262,14 @@ class HealthScreen(Screen):
                         peak_env = 50.0
                         rising = False
                         last_beat = 0
+                        touch_start = 0
+                        values_shown = False
                         beats.clear()
                         spo2_buf.clear()
                         continue
+
+                    if touch_start == 0:
+                        touch_start = now
 
                     if last_status != "Merim...":
                         last_status = "Merim..."
@@ -306,11 +314,12 @@ class HealthScreen(Screen):
                     peak_env = max(40.0, peak_env * 0.996)
                     threshold = max(22.0, peak_env * 0.45)
 
+                    elapsed = time.ticks_diff(now, touch_start)
+
                     if ir_filt > threshold and ir_filt > prev_ir:
                         rising = True
                     elif rising and ir_filt < prev_ir:
                         rising = False
-                        now = time.ticks_ms()
 
                         ac_ir_span = ir_max - ir_min
                         ac_red_span = red_max - red_min
@@ -330,24 +339,38 @@ class HealthScreen(Screen):
                                     if len(beats) > 7:
                                         beats.pop(0)
 
-                                    sorted_beats = sorted(beats)
-                                    med_bpm = int(sorted_beats[len(sorted_beats) // 2])
-                                    self.lbl_bpm.value(f"Tep: {med_bpm} BPM")
-
                                     if ac_red_span > 10 and ir_dc > 0 and red_dc > 0:
                                         r = (ac_red_span / red_dc) / (ac_ir_span / ir_dc)
                                         spo2 = max(85.0, min(100.0, 104.0 - 17.0 * r))
                                         spo2_buf.append(spo2)
                                         if len(spo2_buf) > 5:
                                             spo2_buf.pop(0)
-                                        avg_spo2 = int(sum(spo2_buf) / len(spo2_buf))
-                                        self.lbl_spo2.value(f"SpO2: {avg_spo2} %")
+
+                                    # Vypisujeme až po uplynutí 4 sekund od přiložení prstu
+                                    if elapsed >= 4000:
+                                        sorted_beats = sorted(beats)
+                                        med_bpm = int(sorted_beats[len(sorted_beats) // 2])
+                                        self.lbl_bpm.value(f"Tep: {med_bpm} BPM")
+                                        if spo2_buf:
+                                            avg_spo2 = int(sum(spo2_buf) / len(spo2_buf))
+                                            self.lbl_spo2.value(f"SpO2: {avg_spo2} %")
+                                        values_shown = True
 
                         # Reset minim a maxim pro další tep
                         ir_min = ir_filt
                         ir_max = ir_filt
                         red_min = red_filt
                         red_max = red_filt
+
+                    # Pokud 4 s právě uplynuly mezi dvěma údery, vypiš hned hodnotu z pozadí
+                    if elapsed >= 12000 and not values_shown and beats:
+                        sorted_beats = sorted(beats)
+                        med_bpm = int(sorted_beats[len(sorted_beats) // 2])
+                        self.lbl_bpm.value(f"Tep: {med_bpm} BPM")
+                        if spo2_buf:
+                            avg_spo2 = int(sum(spo2_buf) / len(spo2_buf))
+                            self.lbl_spo2.value(f"SpO2: {avg_spo2} %")
+                        values_shown = True
 
                     prev_ir = ir_filt
 
