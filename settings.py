@@ -14,7 +14,7 @@ SETTINGS = {
     "mono_mode": False,   # False = barevný displej, True = monochromatický
 }
 
-global DEFALUT_SCREEN
+
 DEFAULT_SCREEN = None
 
 
@@ -71,7 +71,7 @@ class SettingsScreen(Screen):
                  callback=self.on_mono_change)
 
         Button(wri_val, 152, 80, width=80, text="Hotovo", fgcolor=c(GREEN),
-               callback=lambda _ :self.close_settings)
+               callback=self.close_settings)
 
     def on_analog_change(self, cb):
         SETTINGS["analog"] = cb.value()
@@ -89,7 +89,14 @@ class SettingsScreen(Screen):
 
     def close_settings(self, _=None):
         target = self.return_cls
+        #print("hotovo zmacknuto")
         if target is None or target is SettingsScreen:
             target = DEFAULT_SCREEN
+            #print(f"target je {DEFAULT_SCREEN}")
+            Screen.change(target,mode=Screen.REPLACE)
         if target is not None:
+            #print(f"target neni None, vracim se na {target}")
             Screen.change(target, mode=Screen.REPLACE)
+
+
+MySettings = SettingsScreen()

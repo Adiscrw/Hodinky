@@ -192,9 +192,7 @@ class HealthScreen(Screen):
 
         # Navigační tlačítka
         Button(wri_btn, 160, 125, width=70, text="Dalsi ->", fgcolor=BLUE,
-               callback=lambda _: Screen.change(WatchScreen, mode=Screen.REPLACE))
-        Button(wri_btn, 160, 45, width=70, text="<- Zpet", fgcolor=YELLOW,
-               callback=lambda _: Screen.change(StopwatchScreen, mode=Screen.REPLACE))
+               callback=lambda _: Screen.change(StepsScreen, mode=Screen.REPLACE))
 
         self.reg_task(self.measure_health(), on_change=True)
 
@@ -346,7 +344,7 @@ class HealthScreen(Screen):
                                         if len(spo2_buf) > 5:
                                             spo2_buf.pop(0)
 
-                                    # Vypisujeme až po uplynutí 4 sekund od přiložení prstu
+                                    # Vypisujeme až po uplynutí nastavené doby od přiložení prstu
                                     if elapsed >= 12000:
                                         sorted_beats = sorted(beats)
                                         med_bpm = int(sorted_beats[len(sorted_beats) // 2])
@@ -362,7 +360,7 @@ class HealthScreen(Screen):
                         red_min = red_filt
                         red_max = red_filt
 
-                    # Pokud 4 s právě uplynuly mezi dvěma údery, vypiš hned hodnotu z pozadí
+                    # Pokud čas právě uplynul mezi dvěma údery, vypiš hned hodnotu z pozadí
                     if elapsed >= 12000 and not values_shown and beats:
                         sorted_beats = sorted(beats)
                         med_bpm = int(sorted_beats[len(sorted_beats) // 2])
@@ -504,5 +502,3 @@ pb_switch.press_func(on_switch_trigger)  # type: ignore
 
 # Spuštění hodinek
 Screen.change(WatchScreen)
-
-
